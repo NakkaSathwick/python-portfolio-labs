@@ -1,0 +1,23 @@
+### Start with an empty demo database before using fixed ID 1.
+POST http://127.0.0.1:8000/api/tickets
+Content-Type: application/json
+
+{"title":"Printer unavailable","description":"The demo office printer cannot be reached.","priority":"normal"}
+
+###
+PATCH http://127.0.0.1:8000/api/tickets/1/status
+Content-Type: application/json
+
+{"status":"in_progress"}
+
+###
+PATCH http://127.0.0.1:8000/api/tickets/1/status
+Content-Type: application/json
+
+{"status":"resolved","note":"Reconnected the printer to the demo network."}
+
+###
+GET http://127.0.0.1:8000/api/tickets/1
+
+###
+GET http://127.0.0.1:8000/api/tickets?status=resolved&limit=10

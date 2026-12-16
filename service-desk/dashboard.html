@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Service Desk | Ticket board</title>
+<style>
+:root{font:16px/1.5 system-ui;color:#e9f0f6;background:#0c1622;color-scheme:dark}*{box-sizing:border-box}body{margin:0 auto;max-width:62rem;padding:2rem 1rem}small,.sub{color:#a9bdcd}a{color:#88e4d0}.grid{display:grid;grid-template-columns:minmax(15rem,1fr) 2fr;gap:1rem}.panel{background:#122233;border:1px solid #314759;padding:1rem;border-radius:.75rem}h1,h2{line-height:1.15;margin-top:0}h1{font-size:clamp(2.5rem,7vw,4rem);margin-bottom:.4rem}label{display:block;margin:.5rem 0 .25rem}input,textarea,select,button{font:inherit;padding:.5rem;border:1px solid #688293;border-radius:.4rem;width:100%}button{background:#88e4d0;color:#071c19;margin-top:.75rem;font-weight:650;cursor:pointer}form{margin-bottom:0}article{padding:1rem 0;border-top:1px solid #314759}article p{white-space:pre-wrap}.select-row{display:flex;gap:.4rem;flex-wrap:wrap;align-items:end}.select-row>*{min-width:7rem;flex:1}.badge{color:#88e4d0;font-size:.85rem;text-transform:uppercase}#feedback{min-height:1.5rem;color:#ffcb84}.timeline{padding-left:1.2rem}footer{margin-top:1rem}@media(max-width:44rem){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><small>IT SERVICES · DEMO WORKSPACE</small><h1>Service Desk</h1><p class="sub">Log support requests, move them through the queue, and leave a clear resolution trail.</p></header>
+<main class="grid">
+<section class="panel" aria-labelledby="new-heading"><h2 id="new-heading">New ticket</h2>
+<form id="create">
+<label for="title">Title</label><input id="title" name="title" required minlength="3" maxlength="120">
+<label for="description">Issue details</label><textarea id="description" name="description" required maxlength="1500"></textarea>
+<label for="priority">Priority</label><select id="priority" name="priority"><option>low</option><option selected>normal</option><option>high</option><option>urgent</option></select>
+<button>Create ticket</button></form><p id="feedback" role="status"></p>
+</section>
+<section class="panel" aria-labelledby="queue-heading"><h2 id="queue-heading">Ticket queue</h2>
+<label for="filter">Filter by status</label><select id="filter"><option value="">All statuses</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select>
+<p id="queue-feedback" role="status"></p><div id="queue"></div>
+<button id="next-page" type="button" hidden>Older tickets</button>
+</section>
+</main><footer><a href="/docs">Open API documentation</a></footer>
+<script>
+const get=(sel)=>document.querySelector(sel);
+const next={open:["in_progress"],in_progress:["open","resolved"],resolved:["in_progress","closed"],closed:[]};
+let page=0, loadId=0;
+function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
+function label(s){return s.replaceAll("_"," ")}
+async function api(url,method="GET",data){
+  const res=await fetch(url,{method,headers:data?{"Content-Type":"application/json"}:undefined,body:data?JSON.stringify(data):undefined});
+  const result=await res.json();
+  if(!res.ok)throw new Error(typeof result.detail==="string"?result.detail:(result.detail?.[0]?.msg || "Request failed"));
+  return result;
+}
+async function load(append=false){
+  const myId=++loadId;
+  const q=get("#queue"), feedback=get("#queue-feedback"), older=get("#next-page");
+  if(!append){page=0;q.replaceChildren()}
+  const status=get("#filter").value; older.disabled=true;
+  try{
+    const results=await api("/api/tickets?limit=20&offset="+(page*20)+(status?"&status="+encodeURIComponent(status):""));
+    if(myId!==loadId)return;
+    feedback.textContent=results.length?"":(append?"No more tickets.":"No tickets match this view.");
+    results.forEach((t)=>q.append(render(t)));
+    older.hidden=results.length<20;
+    page++;
+  }catch(err){if(myId===loadId)feedback.textContent=err.message}
+  finally{if(myId===loadId)older.disabled=false}
+}
+function render(t){
+  const a=el("article"), status=el("div","#"+t.id+" · "+t.priority+" priority · "+label(t.status));
+  status.className="badge";a.append(status,el("h3",t.title),el("p",t.description));
+  const details=el("details"), summary=el("summary","View history"), timeline=el("ol");timeline.className="timeline";
+  details.append(summary,timeline);a.append(details);
+  details.addEventListener("toggle",async()=>{
+    if(!details.open)return;
+    try{
+      const info=await api("/api/tickets/"+t.id);
+      timeline.replaceChildren(...info.events.map(e=>el("li",new Date(e.occurred_at).toLocaleString()+" · "+label(e.new_status)+(e.note?" — "+e.note:""))));
+    }catch(err){timeline.replaceChildren(el("li",err.message))}
+  });
+  if(next[t.status].length){
+    const f=el("form"), row=el("div"), select=el("select"), note=el("input"), save=el("button","Move ticket"), feedback=el("p");
+    row.className="select-row";select.setAttribute("aria-label","Next status for ticket "+t.id);
+    note.setAttribute("aria-label","Note for ticket "+t.id);note.placeholder="Resolution note";note.maxLength=1500;
+    for(const v of next[t.status]){const opt=el("option",label(v));opt.value=v;select.append(opt)}
+    function requirements(){note.required=select.value==="resolved"}
+    requirements();select.addEventListener("change",requirements);
+    feedback.setAttribute("role","status");
+    row.append(select,note);f.append(row,save,feedback);a.append(f);
+    f.addEventListener("submit",async e=>{
+      e.preventDefault();save.disabled=true;
+      try{
+        await api("/api/tickets/"+t.id+"/status","PATCH",{status:select.value,note:note.value.trim()||null});
+        await load();
+        get("#queue-feedback").textContent="Ticket #"+t.id+" moved to "+label(select.value)+".";
+        get("#filter").focus();
+      }catch(err){feedback.textContent=err.message}
+      finally{save.disabled=false}
+    });
+  }
+  return a;
+}
+get("#filter").addEventListener("change",()=>load());
+get("#next-page").addEventListener("click",()=>load(true));
+get("#create").addEventListener("submit",async e=>{
+  e.preventDefault();const f=e.currentTarget, save=f.querySelector("button"), feedback=get("#feedback");save.disabled=true;
+  try{const t=await api("/api/tickets","POST",Object.fromEntries(new FormData(f)));f.reset();get("#filter").value="";await load();feedback.textContent="Created ticket #"+t.id;}
+  catch(err){feedback.textContent=err.message}finally{save.disabled=false}
+});
+load();
+</script>
+</body>
+</html>
